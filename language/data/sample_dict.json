@@ -1,0 +1,22 @@
+{
+  "senses": [
+    {"id": 0, "word_form": "apple", "pos": "n", "gloss": "fruit of the apple tree; eaten raw or in pies and cider"},
+    {"id": 1, "word_form": "apple", "pos": "n", "gloss": "technology company that makes computers and phones"},
+    {"id": 2, "word_form": "pie", "pos": "n", "gloss": "baked dish of fruit or meat in a pastry shell"},
+    {"id": 3, "word_form": "recipe", "pos": "n", "gloss": "set of instructions for preparing a dish"},
+    {"id": 4, "word_form": "fruit", "pos": "n", "gloss": "edible part of a plant that contains seeds"},
+    {"id": 5, "word_form": "food", "pos": "n", "gloss": "something eaten to sustain life"},
+    {"id": 6, "word_form": "tree", "pos": "n", "gloss": "tall plant with a woody trunk and branches"}
+  ],
+  "relations": [
+    {"a": 0, "type": "used_with", "b": 2},
+    {"a": 0, "type": "hyponym", "b": 4},
+    {"a": 2, "type": "hyponym", "b": 5},
+    {"a": 0, "type": "see_also", "b": 3},
+    {"a": 2, "type": "used_with", "b": 3},
+    {"a": 4, "type": "hypernym", "b": 0},
+    {"a": 5, "type": "hypernym", "b": 2},
+    {"a": 0, "type": "see_also", "b": 6},
+    {"a": 6, "type": "see_also", "b": 0}
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "senses": [
+    {
+      "id": 0,
+      "word_form": "apple",
+      "pos": "other",
+      "gloss": "apple"
+    },
+    {
+      "id": 1,
+      "word_form": "pie",
+      "pos": "other",
+      "gloss": "pie"
+    },
+    {
+      "id": 2,
+      "word_form": "fruit",
+      "pos": "other",
+      "gloss": "fruit"
+    }
+  ],
+  "relations": []
+}

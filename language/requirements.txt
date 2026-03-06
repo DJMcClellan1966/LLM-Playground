@@ -1,0 +1,3 @@
+# No third-party deps for MDF and plane (stdlib only: struct, mmap, json).
+# GUI (optional):
+#   pip install flask

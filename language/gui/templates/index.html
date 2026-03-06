@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MDF / Plane</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 1rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.25rem; }
+    h2 { font-size: 1rem; margin-top: 1.5rem; }
+    label { display: block; margin-top: 0.5rem; }
+    input[type="text"] { width: 100%; box-sizing: border-box; padding: 0.35rem; }
+    button { margin-top: 0.5rem; padding: 0.4rem 0.8rem; }
+    .section { margin-bottom: 1.5rem; padding: 1rem; border: 1px solid #ccc; border-radius: 4px; }
+    .message { margin-top: 0.5rem; padding: 0.5rem; border-radius: 4px; }
+    .error { background: #fdd; }
+    .success { background: #dfd; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+    th, td { text-align: left; padding: 0.35rem; border-bottom: 1px solid #eee; }
+  </style>
+</head>
+<body>
+  <h1>MDF & Plane</h1>
+  <p>Build .mdf from desktop dictionary, or query an .mdf with words (context narrow).</p>
+
+  <div class="section">
+    <h2>Build</h2>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="build">
+      <label>Vocabulary JSON path (global_vocabulary.json)</label>
+      <input type="text" name="vocab" placeholder="e.g. C:\...\global_vocabulary.json" value="{{ request.form.get('vocab', '') }}">
+      <label>Definitions JSON path (rag_definitions.json)</label>
+      <input type="text" name="definitions" placeholder="e.g. C:\...\rag_definitions.json" value="{{ request.form.get('definitions', '') }}">
+      <label>Graph JSON path (unified_graph.json)</label>
+      <input type="text" name="graph" placeholder="e.g. C:\...\unified_graph.json" value="{{ request.form.get('graph', '') }}">
+      <label>Output .mdf path</label>
+      <input type="text" name="output_mdf" placeholder="e.g. language\out.dict.mdf" value="{{ request.form.get('output_mdf', '') }}">
+      <button type="submit">Convert & build .mdf</button>
+    </form>
+    {% if build_message %}
+    <div class="message {{ build_message_type }}">{{ build_message }}</div>
+    {% endif %}
+  </div>
+
+  <div class="section">
+    <h2>Query</h2>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="query">
+      <label>.mdf file path</label>
+      <input type="text" name="mdf_path" placeholder="e.g. language\out.dict.mdf" value="{{ request.form.get('mdf_path', '') }}">
+      <label>Query (one or more words, space-separated)</label>
+      <input type="text" name="query_text" placeholder="e.g. apple pie" value="{{ request.form.get('query_text', '') }}">
+      <button type="submit">Narrow by context</button>
+    </form>
+    {% if query_message %}
+    <div class="message {{ query_message_type }}">{{ query_message }}</div>
+    {% endif %}
+    {% if query_results %}
+    <table>
+      <thead><tr><th>Sense ID</th><th>Gloss</th></tr></thead>
+      <tbody>
+      {% for sid, gloss in query_results %}
+      <tr><td>{{ sid }}</td><td>{{ gloss }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</body>
+</html>
