@@ -73,8 +73,7 @@ def run(
     from mdf.reader import MDFReader
     from plane.plane import Plane
 
-    reader = MDFReader(mdf_path)
-    try:
+    with MDFReader(mdf_path) as reader:
         plane = Plane(reader)
         words = query_words or ["apple"]
         narrowed = plane.narrow_by_context(words)
@@ -90,8 +89,6 @@ def run(
                 corpus_dir,
             )
         return True, glosses, rephrase_text, rephrase_err
-    finally:
-        reader.close()
 
 
 def main() -> int:

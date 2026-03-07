@@ -24,8 +24,7 @@ QUERIES = [
 
 
 def _run_plane(mdf_path: Path) -> list[dict]:
-    reader = MDFReader(mdf_path)
-    try:
+    with MDFReader(mdf_path) as reader:
         plane = Plane(reader)
         results = []
         for q in QUERIES:
@@ -38,8 +37,6 @@ def _run_plane(mdf_path: Path) -> list[dict]:
                 "glosses": glosses,
             })
         return results
-    finally:
-        reader.close()
 
 
 def _run_llm_if_available(prompts: list[str]) -> list[dict] | None:

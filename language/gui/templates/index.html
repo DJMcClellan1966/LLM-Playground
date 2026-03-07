@@ -17,14 +17,86 @@
     table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
     th, td { text-align: left; padding: 0.35rem; border-bottom: 1px solid #eee; }
     .corpus-output { max-height: 20rem; overflow: auto; white-space: pre-wrap; font-size: 0.9rem; }
+    .hint { font-size: 0.85rem; color: #666; margin: 0.25rem 0 0 0; }
   </style>
 </head>
 <body>
   <h1>MDF & Plane</h1>
-  <p>Build .mdf from desktop dictionary, or query an .mdf with words (context narrow).</p>
+  <p>Query the dictionary with words (context narrow); optionally build .mdf or use advanced tools below.</p>
 
-  <div class="section">
-    <h2>Build from desktop dictionary</h2>
+  <div class="section primary-section">
+    <h2>Query the dictionary</h2>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="query">
+      <label>.mdf file path</label>
+      <input type="text" name="mdf_path" placeholder="e.g. out.dict.mdf or out.wordnet.mdf" value="{{ request.form.get('mdf_path', 'out.dict.mdf') }}">
+      <label><input type="checkbox" name="use_sample" {{ 'checked' if request.form.get('use_sample') == 'on' else '' }}> Use sample dictionary</label>
+      <p class="hint">When checked, builds from data/sample_dict.json to out.dict.mdf first, then queries it.</p>
+      <label>Query (one or more words, space-separated)</label>
+      <input type="text" name="query_text" placeholder="e.g. apple pie" value="{{ request.form.get('query_text', '') }}">
+      <label>Inspect sense ID (optional; show neighborhood for this sense)</label>
+      <input type="text" name="inspect_sense_id" placeholder="e.g. 0" value="{{ request.form.get('inspect_sense_id', '') }}">
+      <label>Tiny LLM checkpoint (optional, for rephrase)</label>
+      <input type="text" name="checkpoint_path" placeholder="e.g. model.pt" value="{{ request.form.get('checkpoint_path', '') }}">
+      <label>Corpus dir (for rephrase)</label>
+      <input type="text" name="corpus_dir" value="{{ request.form.get('corpus_dir', 'corpus') }}" placeholder="corpus">
+      <button type="submit">Narrow by context</button>
+    </form>
+    {% if query_message %}
+    <div class="message {{ query_message_type }}">{{ query_message }}</div>
+    {% endif %}
+    {% if query_results %}
+    <p><em>Source: dictionary (grounded).</em>{% if query_intent %} Intent: <strong>{{ query_intent }}</strong>{% endif %}</p>
+    {% if query_grammar_block %}
+    <p><strong>Grammar:</strong> {{ query_grammar_block }}</p>
+    {% endif %}
+    {% if query_why_block and query_intent == 'why' %}
+    <p><strong>Why:</strong> {{ query_why_block }}</p>
+    {% endif %}
+    {% if query_relation_path and query_relation_path.found and query_relation_path.path_words %}
+    <p><strong>Relation path:</strong>
+      {% for step in query_relation_path.path_steps %}{{ query_relation_path.path_words[loop.index0] }} <em>{{ step[1] }}</em> {{ query_relation_path.path_words[loop.index0 + 1] }}{% if not loop.last %} &rarr; {% endif %}{% endfor %}
+    </p>
+    {% endif %}
+    <table>
+      <thead><tr><th>Sense ID</th><th>Word form</th><th>Grammar</th><th>Gloss</th><th>Confidence</th><th>Relations</th><th>Why matched</th></tr></thead>
+      <tbody>
+      {% for r in query_results %}
+      <tr>
+        <td>{{ r.sid }}</td>
+        <td>{{ r.word_form }}</td>
+        <td>{{ r.get('grammar_symbol', '—') }}</td>
+        <td>{{ r.gloss }}</td>
+        <td>{{ r.get('confidence', '—') }}</td>
+        <td>{% for type_name, target in r.get('relations', []) %}{{ type_name }} &rarr; {{ target }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+        <td>{% for line in r.get('explain', []) %}{{ line }}{% if not loop.last %}. {% endif %}{% endfor %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if query_rephrase %}
+    <p><strong>Rephrased (tiny LLM)</strong> <em>Source: rephrase</em></p>
+    <p>{{ query_rephrase }}</p>
+    {% endif %}
+    {% if query_rephrase_error %}
+    <p class="message error">Rephrase skipped: {{ query_rephrase_error }}</p>
+    {% endif %}
+    {% endif %}
+    {% if query_neighborhood %}
+    <h3>Neighborhood of sense {{ query_neighborhood.sense_id }}</h3>
+    <p><strong>{{ query_neighborhood.word_form }}</strong>: {{ query_neighborhood.gloss }}</p>
+    <p>Relations:</p>
+    <ul>
+      {% for type_name, target in query_neighborhood.relations %}
+      <li>{{ type_name }} &rarr; {{ target }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+
+  <div class="section advanced-section">
+    <h2>Build &amp; advanced options</h2>
+    <h3>Build from desktop dictionary</h3>
     <form method="post" action="{{ url_for('index') }}">
       <input type="hidden" name="action" value="build">
       <label>Vocabulary JSON path (global_vocabulary.json)</label>
@@ -40,10 +112,7 @@
     {% if build_message %}
     <div class="message {{ build_message_type }}">{{ build_message }}</div>
     {% endif %}
-  </div>
-
-  <div class="section">
-    <h2>Build from WordNet</h2>
+    <h3>Build from WordNet</h3>
     <form method="post" action="{{ url_for('index') }}">
       <input type="hidden" name="action" value="build_wordnet">
       <label>Output JSON path (e.g. data/wordnet_dict.json)</label>
@@ -58,50 +127,7 @@
     {% if build_wordnet_message %}
     <div class="message {{ build_wordnet_message_type }}">{{ build_wordnet_message }}</div>
     {% endif %}
-  </div>
-
-  <div class="section">
-    <h2>Query</h2>
-    <form method="post" action="{{ url_for('index') }}">
-      <input type="hidden" name="action" value="query">
-      <label>.mdf file path</label>
-      <input type="text" name="mdf_path" placeholder="e.g. out.dict.mdf or out.wordnet.mdf" value="{{ request.form.get('mdf_path', '') }}">
-      <label>Query (one or more words, space-separated)</label>
-      <input type="text" name="query_text" placeholder="e.g. apple pie" value="{{ request.form.get('query_text', '') }}">
-      <label>Tiny LLM checkpoint (optional, for rephrase)</label>
-      <input type="text" name="checkpoint_path" placeholder="e.g. model.pt" value="{{ request.form.get('checkpoint_path', '') }}">
-      <label>Corpus dir (for rephrase)</label>
-      <input type="text" name="corpus_dir" value="{{ request.form.get('corpus_dir', 'corpus') }}" placeholder="corpus">
-      <button type="submit">Narrow by context</button>
-    </form>
-    {% if query_message %}
-    <div class="message {{ query_message_type }}">{{ query_message }}</div>
-    {% endif %}
-    {% if query_results %}
-    <table>
-      <thead><tr><th>Sense ID</th><th>Word form</th><th>Gloss</th><th>Relations</th></tr></thead>
-      <tbody>
-      {% for r in query_results %}
-      <tr>
-        <td>{{ r.sid }}</td>
-        <td>{{ r.word_form }}</td>
-        <td>{{ r.gloss }}</td>
-        <td>{% for type_name, target in r.relations %}{{ type_name }} &rarr; {{ target }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% if query_rephrase %}
-    <p><strong>Rephrased (tiny LLM):</strong> {{ query_rephrase }}</p>
-    {% endif %}
-    {% if query_rephrase_error %}
-    <p class="message error">Rephrase skipped: {{ query_rephrase_error }}</p>
-    {% endif %}
-    {% endif %}
-  </div>
-
-  <div class="section">
-    <h2>Corpus &amp; LLM</h2>
+    <h3>Corpus &amp; LLM</h3>
     <p>Tokenize, train tiny LLM, generate, or run Plane vs LLM comparison.</p>
     <h3>Tokenize</h3>
     <form method="post" action="{{ url_for('index') }}">

@@ -23,6 +23,11 @@ def index():
     query_results = None
     query_rephrase = None
     query_rephrase_error = None
+    query_neighborhood = None
+    query_relation_path = None
+    query_intent = None
+    query_why_block = None
+    query_grammar_block = None
     corpus_message = None
     corpus_message_type = "success"
     corpus_output = None
@@ -34,7 +39,7 @@ def index():
         elif action == "build_wordnet":
             build_wordnet_message, build_wordnet_message_type = do_build_wordnet(request)
         elif action == "query":
-            query_message, query_message_type, query_results, query_rephrase, query_rephrase_error = do_query(request)
+            query_message, query_message_type, query_results, query_rephrase, query_rephrase_error, query_neighborhood, query_relation_path, query_intent, query_why_block, query_grammar_block = do_query(request)
         elif action == "tokenize":
             corpus_message, corpus_message_type, corpus_output = do_tokenize(request)
         elif action == "train":
@@ -55,6 +60,11 @@ def index():
         query_results=query_results,
         query_rephrase=query_rephrase,
         query_rephrase_error=query_rephrase_error,
+        query_neighborhood=query_neighborhood,
+        query_relation_path=query_relation_path,
+        query_intent=query_intent,
+        query_why_block=query_why_block,
+        query_grammar_block=query_grammar_block,
         corpus_message=corpus_message,
         corpus_message_type=corpus_message_type,
         corpus_output=corpus_output,
@@ -130,48 +140,87 @@ def do_query(req):
     query_text = (req.form.get("query_text") or "").strip()
     checkpoint_path = (req.form.get("checkpoint_path") or "").strip()
     corpus_dir = (req.form.get("corpus_dir") or "corpus").strip()
+    use_sample = req.form.get("use_sample") == "on"
+    if use_sample:
+        sample_json = ROOT / "data" / "sample_dict.json"
+        if not sample_json.is_file():
+            return "Sample dictionary not found: data/sample_dict.json", "error", None, None, None, None, None, None, None, None
+        try:
+            import json
+            from mdf.writer import MDFWriter
+            with open(sample_json, encoding="utf-8") as f:
+                data = json.load(f)
+            out_mdf = ROOT / "out.dict.mdf"
+            out_mdf.parent.mkdir(parents=True, exist_ok=True)
+            MDFWriter(data["senses"], data["relations"]).write(out_mdf)
+            mdf_path = str(out_mdf)
+        except Exception as e:
+            return f"Build sample failed: {e}", "error", None, None, None, None, None, None, None, None
     if not mdf_path:
-        return "Enter .mdf file path.", "error", None, None, None
-    if not query_text:
-        return "Enter query words.", "error", None, None, None
+        return "Enter .mdf file path.", "error", None, None, None, None, None, None, None, None
+    inspect_sense_id_raw = (req.form.get("inspect_sense_id") or "").strip()
+    if not query_text and not inspect_sense_id_raw:
+        return "Enter query words or an Inspect sense ID.", "error", None, None, None, None, None, None, None, None
     p = Path(mdf_path)
     if not p.is_file():
-        return f"Not a file: {mdf_path}", "error", None, None, None
+        return f"Not a file: {mdf_path}", "error", None, None, None, None, None, None, None, None
     try:
         from mdf.reader import MDFReader
-        from mdf.constants import RELATION_TYPE_IDS_INV
-        from plane.plane import Plane
-        reader = MDFReader(p)
-        try:
+        from plane import Plane, query_with_intent
+        grammar_path = ROOT / "data" / "grammar_symbols.json"
+        grammar_map = None
+        if grammar_path.is_file():
+            try:
+                import json as _json
+                grammar_map = _json.loads(grammar_path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        with MDFReader(p) as reader:
             plane = Plane(reader)
-            words = [w.strip() for w in query_text.split() if w.strip()]
-            narrowed = plane.narrow_by_context(words)
             results = []
-            for sid in sorted(narrowed):
-                sense = reader.get_sense(sid)
-                word_form = reader.get_string(sense.get("word_form_string_id", 0)) if sense else ""
-                gloss = plane.get_gloss(sid)
-                relations = []
-                for rel_type_id, target_sid in plane.relations_from(sid):
-                    type_name = RELATION_TYPE_IDS_INV.get(rel_type_id, "?")
-                    target_sense = reader.get_sense(target_sid)
-                    target_word = reader.get_string(target_sense.get("word_form_string_id", 0)) if target_sense else "?"
-                    relations.append((type_name, target_word))
-                results.append({"sid": sid, "word_form": word_form, "gloss": gloss, "relations": relations})
-            if not results:
-                return "No senses found for that query.", "error", None, None, None
             rephrase_text = None
             rephrase_err = None
-            if checkpoint_path and Path(checkpoint_path).is_file() and corpus_dir:
-                from scripts.hybrid_query import rephrase_gloss
-                rephrase_text, rephrase_err = rephrase_gloss(
-                    results[0]["gloss"], checkpoint_path, Path(corpus_dir)
+            relation_path = None
+            intent_label = None
+            why_block = None
+            grammar_block = None
+            if query_text:
+                intent_result = query_with_intent(
+                    plane, query_text, top_k=50, include_relations=True, include_explain=True, grammar_map=grammar_map
                 )
-            return f"Narrowed to {len(results)} sense(s).", "success", results, rephrase_text, rephrase_err
-        finally:
-            reader.close()
+                results = intent_result.get("results", [])
+                relation_path = intent_result.get("relation_path")
+                intent_label = intent_result.get("intent", "query")
+                why_block = intent_result.get("why_block") or None
+                grammar_block = intent_result.get("grammar_block") or None
+                if results and checkpoint_path and Path(checkpoint_path).is_file() and corpus_dir:
+                    from scripts.hybrid_query import rephrase_gloss
+                    rephrase_text, rephrase_err = rephrase_gloss(
+                        results[0]["gloss"], checkpoint_path, Path(corpus_dir)
+                    )
+            neighborhood = None
+            if inspect_sense_id_raw:
+                try:
+                    sid = int(inspect_sense_id_raw)
+                    sense = reader.get_sense(sid)
+                    if sense:
+                        word_form = reader.get_string(sense.get("word_form_string_id", 0))
+                        gloss = plane.get_gloss(sid)
+                        relations = []
+                        for type_name, target_sid in plane.relations_from_named(sid):
+                            target_sense = reader.get_sense(target_sid)
+                            target_word = reader.get_string(target_sense.get("word_form_string_id", 0)) if target_sense else "?"
+                            relations.append((type_name, target_word))
+                        neighborhood = {"sense_id": sid, "word_form": word_form, "gloss": gloss, "relations": relations}
+                except (ValueError, TypeError):
+                    pass
+            msg = f"Narrowed to {len(results)} sense(s)." if results else ("Neighborhood shown." if neighborhood else "No results.")
+            msg_type = "error" if not results and not neighborhood else "success"
+            if not results and not neighborhood and query_text:
+                msg = "No senses found for that query."
+            return msg, msg_type, results or None, rephrase_text, rephrase_err, neighborhood, relation_path, intent_label, why_block, grammar_block
     except Exception as e:
-        return f"Query failed: {e}", "error", None, None, None
+        return f"Query failed: {e}", "error", None, None, None, None, None, None, None, None
 
 
 def do_tokenize(req):
