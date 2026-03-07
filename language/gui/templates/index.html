@@ -16,6 +16,7 @@
     .success { background: #dfd; }
     table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
     th, td { text-align: left; padding: 0.35rem; border-bottom: 1px solid #eee; }
+    .corpus-output { max-height: 20rem; overflow: auto; white-space: pre-wrap; font-size: 0.9rem; }
   </style>
 </head>
 <body>
@@ -23,7 +24,7 @@
   <p>Build .mdf from desktop dictionary, or query an .mdf with words (context narrow).</p>
 
   <div class="section">
-    <h2>Build</h2>
+    <h2>Build from desktop dictionary</h2>
     <form method="post" action="{{ url_for('index') }}">
       <input type="hidden" name="action" value="build">
       <label>Vocabulary JSON path (global_vocabulary.json)</label>
@@ -42,13 +43,35 @@
   </div>
 
   <div class="section">
+    <h2>Build from WordNet</h2>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="build_wordnet">
+      <label>Output JSON path (e.g. data/wordnet_dict.json)</label>
+      <input type="text" name="output_json" placeholder="data/wordnet_dict.json" value="{{ request.form.get('output_json', '') }}">
+      <label>Output .mdf path (e.g. out.wordnet.mdf)</label>
+      <input type="text" name="output_mdf" placeholder="out.wordnet.mdf" value="{{ request.form.get('output_mdf', '') }}">
+      <label><input type="checkbox" name="also_tokenize" {{ 'checked' if request.form.get('also_tokenize') == 'on' else '' }}> Also tokenize corpus</label>
+      <label>Tokenize output directory</label>
+      <input type="text" name="tokenize_out_dir" value="{{ request.form.get('tokenize_out_dir', 'corpus') }}" placeholder="corpus">
+      <button type="submit">Build from WordNet</button>
+    </form>
+    {% if build_wordnet_message %}
+    <div class="message {{ build_wordnet_message_type }}">{{ build_wordnet_message }}</div>
+    {% endif %}
+  </div>
+
+  <div class="section">
     <h2>Query</h2>
     <form method="post" action="{{ url_for('index') }}">
       <input type="hidden" name="action" value="query">
       <label>.mdf file path</label>
-      <input type="text" name="mdf_path" placeholder="e.g. language\out.dict.mdf" value="{{ request.form.get('mdf_path', '') }}">
+      <input type="text" name="mdf_path" placeholder="e.g. out.dict.mdf or out.wordnet.mdf" value="{{ request.form.get('mdf_path', '') }}">
       <label>Query (one or more words, space-separated)</label>
       <input type="text" name="query_text" placeholder="e.g. apple pie" value="{{ request.form.get('query_text', '') }}">
+      <label>Tiny LLM checkpoint (optional, for rephrase)</label>
+      <input type="text" name="checkpoint_path" placeholder="e.g. model.pt" value="{{ request.form.get('checkpoint_path', '') }}">
+      <label>Corpus dir (for rephrase)</label>
+      <input type="text" name="corpus_dir" value="{{ request.form.get('corpus_dir', 'corpus') }}" placeholder="corpus">
       <button type="submit">Narrow by context</button>
     </form>
     {% if query_message %}
@@ -56,13 +79,80 @@
     {% endif %}
     {% if query_results %}
     <table>
-      <thead><tr><th>Sense ID</th><th>Gloss</th></tr></thead>
+      <thead><tr><th>Sense ID</th><th>Word form</th><th>Gloss</th><th>Relations</th></tr></thead>
       <tbody>
-      {% for sid, gloss in query_results %}
-      <tr><td>{{ sid }}</td><td>{{ gloss }}</td></tr>
+      {% for r in query_results %}
+      <tr>
+        <td>{{ r.sid }}</td>
+        <td>{{ r.word_form }}</td>
+        <td>{{ r.gloss }}</td>
+        <td>{% for type_name, target in r.relations %}{{ type_name }} &rarr; {{ target }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+      </tr>
       {% endfor %}
       </tbody>
     </table>
+    {% if query_rephrase %}
+    <p><strong>Rephrased (tiny LLM):</strong> {{ query_rephrase }}</p>
+    {% endif %}
+    {% if query_rephrase_error %}
+    <p class="message error">Rephrase skipped: {{ query_rephrase_error }}</p>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <div class="section">
+    <h2>Corpus &amp; LLM</h2>
+    <p>Tokenize, train tiny LLM, generate, or run Plane vs LLM comparison.</p>
+    <h3>Tokenize</h3>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="tokenize">
+      <label>Input JSON (senses+relations)</label>
+      <input type="text" name="tokenize_input" placeholder="data/wordnet_dict.json" value="{{ request.form.get('tokenize_input', '') }}">
+      <label>Output directory</label>
+      <input type="text" name="tokenize_out_dir" value="{{ request.form.get('tokenize_out_dir', 'corpus') }}">
+      <button type="submit">Tokenize</button>
+    </form>
+    <h3>Train</h3>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="train">
+      <label>Corpus dir</label>
+      <input type="text" name="train_corpus_dir" value="{{ request.form.get('train_corpus_dir', 'corpus') }}">
+      <label>Save checkpoint path</label>
+      <input type="text" name="train_save_path" placeholder="model.pt" value="{{ request.form.get('train_save_path', '') }}">
+      <label>Epochs</label>
+      <input type="number" name="train_epochs" value="{{ request.form.get('train_epochs', '2') }}" min="1">
+      <label>Max steps (0 = no limit)</label>
+      <input type="number" name="train_max_steps" value="{{ request.form.get('train_max_steps', '0') }}" min="0">
+      <button type="submit">Train</button>
+    </form>
+    <h3>Generate</h3>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="generate">
+      <label>Checkpoint path</label>
+      <input type="text" name="gen_checkpoint" placeholder="model.pt" value="{{ request.form.get('gen_checkpoint', '') }}">
+      <label>Corpus dir</label>
+      <input type="text" name="gen_corpus_dir" value="{{ request.form.get('gen_corpus_dir', 'corpus') }}">
+      <label>Prompt</label>
+      <input type="text" name="gen_prompt" placeholder="apple (n):" value="{{ request.form.get('gen_prompt', '') }}">
+      <label>Length (tokens)</label>
+      <input type="number" name="gen_length" value="{{ request.form.get('gen_length', '40') }}" min="1">
+      <button type="submit">Generate</button>
+    </form>
+    <h3>Compare Plane vs LLM</h3>
+    <form method="post" action="{{ url_for('index') }}">
+      <input type="hidden" name="action" value="compare">
+      <label>.mdf path (blank = use sample_dict)</label>
+      <input type="text" name="compare_mdf" placeholder="out.wordnet.mdf" value="{{ request.form.get('compare_mdf', '') }}">
+      <label><input type="checkbox" name="compare_no_llm" {{ 'checked' if request.form.get('compare_no_llm') == 'on' else '' }}> Skip LLM</label>
+      <label>Output file (optional)</label>
+      <input type="text" name="compare_out" placeholder="comparison_results.txt" value="{{ request.form.get('compare_out', '') }}">
+      <button type="submit">Run comparison</button>
+    </form>
+    {% if corpus_message %}
+    <div class="message {{ corpus_message_type }}">{{ corpus_message }}</div>
+    {% endif %}
+    {% if corpus_output %}
+    <pre class="corpus-output">{{ corpus_output }}</pre>
     {% endif %}
   </div>
 </body>

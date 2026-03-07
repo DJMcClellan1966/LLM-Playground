@@ -23,7 +23,7 @@ QUERIES = [
 ]
 
 
-def run_plane(mdf_path: Path) -> list[dict]:
+def _run_plane(mdf_path: Path) -> list[dict]:
     reader = MDFReader(mdf_path)
     try:
         plane = Plane(reader)
@@ -42,7 +42,7 @@ def run_plane(mdf_path: Path) -> list[dict]:
         reader.close()
 
 
-def run_llm_if_available(prompts: list[str]) -> list[dict] | None:
+def _run_llm_if_available(prompts: list[str]) -> list[dict] | None:
     try:
         import transformers
         from transformers import pipeline
@@ -58,6 +58,51 @@ def run_llm_if_available(prompts: list[str]) -> list[dict] | None:
         return results
     except Exception:
         return None
+
+
+def run(
+    mdf_path: Path,
+    out_path: Path | None = None,
+    no_llm: bool = False,
+) -> tuple[bool, str, str | None]:
+    """Run comparison. Returns (success, full_output_text, error)."""
+    if not mdf_path.is_file():
+        return False, "", f"Not a file: {mdf_path}"
+    lines = []
+    lines.append("=" * 60)
+    lines.append("Plane (dictionary-grounded) vs LLM (generative) comparison")
+    lines.append("=" * 60)
+
+    plane_results = _run_plane(mdf_path)
+    lines.append("\n--- Plane results (grounded, no hallucination) ---")
+    for r in plane_results:
+        lines.append(f"  Query: {r['query']!r}")
+        lines.append(f"  Sense IDs: {r['sense_ids']}")
+        for g in r["glosses"]:
+            lines.append(f"    Gloss: {g}")
+        lines.append("")
+
+    llm_results = None
+    if not no_llm:
+        prompts = [r["query"] for r in plane_results]
+        llm_results = _run_llm_if_available(prompts)
+    if llm_results:
+        lines.append("--- LLM results (generative; may vary) ---")
+        for r in llm_results:
+            lines.append(f"  Query: {r['query']!r}")
+            lines.append(f"  Response: {r.get('response', '')[:200]}...")
+            lines.append("")
+    else:
+        lines.append("--- LLM: skipped (install transformers + run with --no-llm to skip, or no GPU) ---")
+        lines.append("")
+
+    lines.append("Summary: Plane returns only definitions from the dictionary.")
+    lines.append("LLM generates free-form text and can hallucinate.")
+    lines.append("=" * 60)
+    text = "\n".join(lines)
+    if out_path is not None:
+        out_path.write_text(text, encoding="utf-8")
+    return True, text, None
 
 
 def main() -> int:
@@ -82,44 +127,14 @@ def main() -> int:
         mdf_path = ROOT / "out.dict.mdf"
         MDFWriter(data["senses"], data["relations"]).write(mdf_path)
 
-    lines = []
-    lines.append("=" * 60)
-    lines.append("Plane (dictionary-grounded) vs LLM (generative) comparison")
-    lines.append("=" * 60)
-
-    plane_results = run_plane(mdf_path)
-    lines.append("\n--- Plane results (grounded, no hallucination) ---")
-    for r in plane_results:
-        lines.append(f"  Query: {r['query']!r}")
-        lines.append(f"  Sense IDs: {r['sense_ids']}")
-        for g in r["glosses"]:
-            lines.append(f"    Gloss: {g}")
-        lines.append("")
-
-    llm_results = None
-    if not args.no_llm:
-        prompts = [r["query"] for r in plane_results]
-        llm_results = run_llm_if_available(prompts)
-    if llm_results:
-        lines.append("--- LLM results (generative; may vary) ---")
-        for r in llm_results:
-            lines.append(f"  Query: {r['query']!r}")
-            lines.append(f"  Response: {r.get('response', '')[:200]}...")
-            lines.append("")
-    else:
-        lines.append("--- LLM: skipped (install transformers + run with --no-llm to skip, or no GPU) ---")
-        lines.append("")
-
-    lines.append("Summary: Plane returns only definitions from the dictionary.")
-    lines.append("LLM generates free-form text and can hallucinate.")
-    lines.append("=" * 60)
-
-    text = "\n".join(lines)
-    print(text)
-    if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
-        print(f"Results written to {args.out}")
-
+    out_path = Path(args.out) if args.out else None
+    ok, output_text, err = run(mdf_path, out_path=out_path, no_llm=args.no_llm)
+    if not ok:
+        print(err or "Failed", file=sys.stderr)
+        return 1
+    print(output_text)
+    if out_path:
+        print(f"Results written to {out_path}")
     return 0
 
 

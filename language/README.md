@@ -23,8 +23,10 @@ python main.py demo --mdf out.dict.mdf
 - `data/` — sample input dictionary (JSON)
 - `llm-loader/` — load LLM vocab (HuggingFace or vocab.jsonl) and export dictionary JSON for MDF
 - `convert_desktop_dict.py` — convert desktop dictionary (global_vocabulary + rag_definitions + unified_graph) to MDF input JSON and optionally build .mdf
-- `gui/` — Flask web UI: Build (.mdf from desktop dict) and Query (plane narrow by context)
-- `main.py` — CLI: build from JSON → .mdf, demo plane queries
+- `corpus/` — WordNet ingestion (senses + relations) and tokenized corpus export for tiny LLM
+- `llm/` — minimal local LLM (embed → context → logits) for optional rephrasing
+- `gui/` — Flask web UI: Build (desktop dict or WordNet), Query (plane + relations + optional rephrase), Corpus & LLM (tokenize, train, generate, compare)
+- `main.py` — CLI: build, build-corpus, demo, tokenize, train, generate, hybrid, compare
 - `.gitignore` — ignore patterns for the language project
 
 See `format_spec.md` for byte-level MDF specification.
@@ -70,12 +72,60 @@ python -m pytest tests/ -v
 - **test_completeness.py** — All POS and relation types roundtrip, unicode in word_form/gloss, full pipeline from sample_dict.
 - **test_llm_comparison.py** — Plane determinism and grounded output (no hallucination).
 
+### CLI: tokenize, train, generate, hybrid, compare
+
+All features are available from `main.py`:
+
+```bash
+python main.py tokenize -i data/wordnet_dict.json -o corpus
+python main.py train --corpus-dir corpus --save model.pt [--epochs 2] [--max-steps 0]
+python main.py generate --checkpoint model.pt --corpus-dir corpus --prompt "apple (n):" [--length 40]
+python main.py hybrid --mdf out.wordnet.mdf [--checkpoint model.pt --corpus-dir corpus] apple pie
+python main.py compare [--mdf path] [--out results.txt] [--no-llm]
+```
+
 ### Plane vs LLM comparison (show results)
 
 To run the dictionary-grounded Plane on fixed queries and optionally compare with an LLM:
 
 ```bash
-python scripts/compare_plane_llm.py [--mdf path] [--out results.txt]
+python main.py compare [--mdf path] [--out results.txt] [--no-llm]
+# or: python scripts/compare_plane_llm.py [--mdf path] [--out results.txt]
 ```
 
 Use `--no-llm` to skip the optional LLM path (no `transformers` required). Results are printed and, with `--out`, written to a file. Plane returns only definitions from the dictionary; an LLM (if run) generates free-form text for comparison.
+
+## Robust corpus (WordNet) and reading method
+
+Build a large, robust dictionary from WordNet and produce MDF:
+
+```bash
+cd language
+pip install nltk && python -c "import nltk; nltk.download('wordnet')"
+python main.py build-corpus --output-json data/wordnet_dict.json --output-mdf out.wordnet.mdf
+python main.py demo --mdf out.wordnet.mdf
+```
+
+Or use the corpus module directly: `python -m corpus.wordnet_to_mdf --output-json data/wordnet_dict.json [--output-mdf out.wordnet.mdf]`.
+
+## Tokenized corpus and tiny LLM (optional)
+
+From the same senses+relations JSON, build a tokenized corpus for training a minimal local LLM (embed → context → logits → sample):
+
+```bash
+python -m corpus.tokenize_corpus --input data/wordnet_dict.json --out-dir corpus
+```
+
+This writes `corpus/vocab.json`, `corpus/tokenized.txt`, and `corpus/token_ids.jsonl`. Then train a tiny LLM (requires PyTorch):
+
+```bash
+pip install torch
+python scripts/train_tiny_llm.py --corpus-dir corpus [--epochs 2] [--save model.pt]
+python scripts/generate_tiny_llm.py --checkpoint model.pt --corpus-dir corpus --prompt "apple (n):" [--length 50]
+```
+
+Optional hybrid (Plane for grounded glosses + tiny LLM to rephrase):
+
+```bash
+python scripts/hybrid_query.py --mdf out.wordnet.mdf [--checkpoint model.pt --corpus-dir corpus] apple pie
+```

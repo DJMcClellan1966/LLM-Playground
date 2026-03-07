@@ -16,24 +16,48 @@ app = Flask(__name__, template_folder="templates")
 def index():
     build_message = None
     build_message_type = "success"
+    build_wordnet_message = None
+    build_wordnet_message_type = "success"
     query_message = None
     query_message_type = "success"
     query_results = None
+    query_rephrase = None
+    query_rephrase_error = None
+    corpus_message = None
+    corpus_message_type = "success"
+    corpus_output = None
 
     if request.method == "POST":
         action = request.form.get("action")
         if action == "build":
             build_message, build_message_type = do_build(request)
+        elif action == "build_wordnet":
+            build_wordnet_message, build_wordnet_message_type = do_build_wordnet(request)
         elif action == "query":
-            query_message, query_message_type, query_results = do_query(request)
+            query_message, query_message_type, query_results, query_rephrase, query_rephrase_error = do_query(request)
+        elif action == "tokenize":
+            corpus_message, corpus_message_type, corpus_output = do_tokenize(request)
+        elif action == "train":
+            corpus_message, corpus_message_type, corpus_output = do_train(request)
+        elif action == "generate":
+            corpus_message, corpus_message_type, corpus_output = do_generate(request)
+        elif action == "compare":
+            corpus_message, corpus_message_type, corpus_output = do_compare(request)
 
     return render_template(
         "index.html",
         build_message=build_message,
         build_message_type=build_message_type,
+        build_wordnet_message=build_wordnet_message,
+        build_wordnet_message_type=build_wordnet_message_type,
         query_message=query_message,
         query_message_type=query_message_type,
         query_results=query_results,
+        query_rephrase=query_rephrase,
+        query_rephrase_error=query_rephrase_error,
+        corpus_message=corpus_message,
+        corpus_message_type=corpus_message_type,
+        corpus_output=corpus_output,
     )
 
 
@@ -65,18 +89,57 @@ def do_build(req):
         return f"Build failed: {e}", "error"
 
 
+def do_build_wordnet(req):
+    """Build from WordNet; optionally tokenize."""
+    output_json = (req.form.get("output_json") or "").strip()
+    output_mdf = (req.form.get("output_mdf") or "").strip()
+    also_tokenize = req.form.get("also_tokenize") == "on"
+    tokenize_out_dir = (req.form.get("tokenize_out_dir") or "corpus").strip()
+    if not output_json and not output_mdf:
+        return "Specify at least Output JSON or Output MDF path.", "error"
+    try:
+        from corpus.wordnet_to_mdf import build_senses_and_relations, _ensure_wordnet
+        import json
+        _ensure_wordnet()
+        senses, relations = build_senses_and_relations()
+        payload = {"senses": senses, "relations": relations}
+        messages = []
+        if output_json:
+            out = Path(output_json)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            messages.append(f"Wrote {out} ({len(senses)} senses, {len(relations)} relations).")
+        if output_mdf:
+            from mdf.writer import MDFWriter
+            out = Path(output_mdf)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            MDFWriter(senses, relations).write(out)
+            messages.append(f"Wrote {out}.")
+        if also_tokenize and output_json:
+            from corpus.tokenize_corpus import run as tokenize_run
+            tokenize_run(Path(output_json), Path(tokenize_out_dir))
+            messages.append(f"Tokenized to {tokenize_out_dir}.")
+        return " ".join(messages), "success"
+    except Exception as e:
+        return f"Build failed: {e}", "error"
+
+
 def do_query(req):
     mdf_path = (req.form.get("mdf_path") or "").strip()
     query_text = (req.form.get("query_text") or "").strip()
+    checkpoint_path = (req.form.get("checkpoint_path") or "").strip()
+    corpus_dir = (req.form.get("corpus_dir") or "corpus").strip()
     if not mdf_path:
-        return "Enter .mdf file path.", "error", None
+        return "Enter .mdf file path.", "error", None, None, None
     if not query_text:
-        return "Enter query words.", "error", None
+        return "Enter query words.", "error", None, None, None
     p = Path(mdf_path)
     if not p.is_file():
-        return f"Not a file: {mdf_path}", "error", None
+        return f"Not a file: {mdf_path}", "error", None, None, None
     try:
         from mdf.reader import MDFReader
+        from mdf.constants import RELATION_TYPE_IDS_INV
         from plane.plane import Plane
         reader = MDFReader(p)
         try:
@@ -85,15 +148,109 @@ def do_query(req):
             narrowed = plane.narrow_by_context(words)
             results = []
             for sid in sorted(narrowed):
+                sense = reader.get_sense(sid)
+                word_form = reader.get_string(sense.get("word_form_string_id", 0)) if sense else ""
                 gloss = plane.get_gloss(sid)
-                results.append((sid, gloss))
+                relations = []
+                for rel_type_id, target_sid in plane.relations_from(sid):
+                    type_name = RELATION_TYPE_IDS_INV.get(rel_type_id, "?")
+                    target_sense = reader.get_sense(target_sid)
+                    target_word = reader.get_string(target_sense.get("word_form_string_id", 0)) if target_sense else "?"
+                    relations.append((type_name, target_word))
+                results.append({"sid": sid, "word_form": word_form, "gloss": gloss, "relations": relations})
             if not results:
-                return "No senses found for that query.", "error", None
-            return f"Narrowed to {len(results)} sense(s).", "success", results
+                return "No senses found for that query.", "error", None, None, None
+            rephrase_text = None
+            rephrase_err = None
+            if checkpoint_path and Path(checkpoint_path).is_file() and corpus_dir:
+                from scripts.hybrid_query import rephrase_gloss
+                rephrase_text, rephrase_err = rephrase_gloss(
+                    results[0]["gloss"], checkpoint_path, Path(corpus_dir)
+                )
+            return f"Narrowed to {len(results)} sense(s).", "success", results, rephrase_text, rephrase_err
         finally:
             reader.close()
     except Exception as e:
-        return f"Query failed: {e}", "error", None
+        return f"Query failed: {e}", "error", None, None, None
+
+
+def do_tokenize(req):
+    input_path = (req.form.get("tokenize_input") or "").strip()
+    out_dir = (req.form.get("tokenize_out_dir") or "corpus").strip()
+    if not input_path:
+        return "Enter input JSON path.", "error", None
+    p = Path(input_path)
+    if not p.is_file():
+        return f"Not a file: {input_path}", "error", None
+    try:
+        from corpus.tokenize_corpus import run as tokenize_run
+        tokenize_run(p, Path(out_dir))
+        return f"Tokenized to {out_dir}.", "success", None
+    except Exception as e:
+        return f"Tokenize failed: {e}", "error", str(e)
+
+
+def do_train(req):
+    corpus_dir = (req.form.get("train_corpus_dir") or "corpus").strip()
+    save_path = (req.form.get("train_save_path") or "").strip()
+    epochs = int(req.form.get("train_epochs") or "2")
+    max_steps = int(req.form.get("train_max_steps") or "0")
+    if not corpus_dir:
+        return "Enter corpus directory.", "error", None
+    try:
+        from scripts.train_tiny_llm import run as train_run
+        ok, msg = train_run(Path(corpus_dir), save_path=save_path, epochs=epochs, max_steps=max_steps)
+        if ok:
+            return msg, "success", msg
+        return msg, "error", msg
+    except Exception as e:
+        return f"Train failed: {e}", "error", str(e)
+
+
+def do_generate(req):
+    checkpoint_path = (req.form.get("gen_checkpoint") or "").strip()
+    corpus_dir = (req.form.get("gen_corpus_dir") or "corpus").strip()
+    prompt = (req.form.get("gen_prompt") or "").strip()
+    length = int(req.form.get("gen_length") or "40")
+    if not checkpoint_path:
+        return "Enter checkpoint path.", "error", None
+    if not Path(checkpoint_path).is_file():
+        return f"Not a file: {checkpoint_path}", "error", None
+    try:
+        from scripts.generate_tiny_llm import run as generate_run
+        ok, text = generate_run(checkpoint_path, Path(corpus_dir), prompt=prompt, length=length)
+        if ok:
+            return "Generated.", "success", text
+        return text, "error", text
+    except Exception as e:
+        return f"Generate failed: {e}", "error", str(e)
+
+
+def do_compare(req):
+    mdf_path = (req.form.get("compare_mdf") or "").strip()
+    no_llm = req.form.get("compare_no_llm") == "on"
+    out_path = (req.form.get("compare_out") or "").strip()
+    try:
+        from scripts.compare_plane_llm import run as compare_run
+        if mdf_path and Path(mdf_path).is_file():
+            p = Path(mdf_path)
+        else:
+            import json
+            from mdf.writer import MDFWriter
+            data_path = ROOT / "data" / "sample_dict.json"
+            if not data_path.is_file():
+                return "Enter .mdf path or ensure data/sample_dict.json exists.", "error", None
+            with open(data_path, encoding="utf-8") as f:
+                data = json.load(f)
+            p = ROOT / "out.dict.mdf"
+            MDFWriter(data["senses"], data["relations"]).write(p)
+        out_p = Path(out_path) if out_path else None
+        ok, output_text, err = compare_run(p, out_path=out_p, no_llm=no_llm)
+        if not ok:
+            return err or "Compare failed", "error", None
+        return "Comparison complete.", "success", output_text
+    except Exception as e:
+        return f"Compare failed: {e}", "error", str(e)
 
 
 if __name__ == "__main__":

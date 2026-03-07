@@ -123,3 +123,8 @@ dmypy.json
 
 # Comparison script output
 comparison_results.txt
+
+# Corpus and tiny LLM
+corpus/
+*.pt
+data/wordnet_dict.json
